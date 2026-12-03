@@ -101,13 +101,20 @@ def parse(line: str, fields: list[Field]) -> Frame | None:
 
 # Display frames (`MC@`, ito manual "Creating compatible firmware"): `<BKL` + four 16-char
 # lines + `>`. B backlight, K button, L layout (2 = bold title + 3 lines, the main screen).
-# OLED glyphs: 0xDF degree sign, 0x04 arrow before a program-controlled setpoint, low codes
-# draw the heat bargraph.
-_GLYPHS = {"\xdf": "°", "\x04": "►"}
-# Runtime alerts from the leva! firmware manual; shown in place of the setpoint, blinking.
+# Special characters (ito Virtual Display protocol): 1-3 bars 1/3, 2/3 and a full character
+# wide (the heat bargraph), 4 arrow (before a program-controlled setpoint), 5 check mark,
+# 6 plus-minus, 7 alarm bell, 0xDF degree sign.
+_GLYPHS = {"\x01": "▍", "\x02": "▋", "\x03": "█", "\x04": "►", "\x05": "✓", "\x06": "±", "\x07": "🔔",
+           "\xdf": "°"}
+# Runtime alerts from the leva! firmware manual, blinking: on the main screen in place of the
+# setpoint (line 2), in menus at the right end of the title line.
 ALERTS = ("SETUP", "PROTECT", "FLWMTR", "FILTER", "DSCALE", "BACKFL", "REFILL", "NO SNS", "GAUGE",
           "SCALE", "BLE OFF", "VALVE")
-_ALERT_RE = re.compile(r"(?<![A-Z])(" + "|".join(sorted(map(re.escape, ALERTS), key=len, reverse=True)) + r")(?![A-Z])")
+_ALERT_ALT = "|".join(sorted(map(re.escape, ALERTS), key=len, reverse=True))
+_ALERT_RE = re.compile(r"(?<![A-Z])(" + _ALERT_ALT + r")(?![A-Z])")
+# Menu title line: only the last word counts, after the title. "SETUP" alone is the setup
+# menu's title, not the alert.
+_MENU_ALERT_RE = re.compile(r"^\s*\S.*?\s(" + _ALERT_ALT + r")\s*$")
 # Countdown of a running program at the start of line 2: "04m:41s" (or "1h:05m").
 _COUNTDOWN_RE = re.compile(r"^\s*(\d{1,2})([hm]):(\d\d)([ms])")
 # Programs of the run menu. The title shows the name for the whole program; line 2 shows a
@@ -144,7 +151,10 @@ def parse_display(line: str) -> Display | None:
         program = title or None
     elif line[3] == "2" and title in PROGRAMS:
         program = title
-    alerts = tuple(dict.fromkeys(_ALERT_RE.findall(raw[1]))) if line[3] == "2" else ()
+    if line[3] == "2":
+        alerts = tuple(dict.fromkeys(_ALERT_RE.findall(raw[1])))
+    else:
+        alerts = (m[1],) if (m := _MENU_ALERT_RE.match(raw[0])) else ()
     return Display(line[1] == "1", line[3], lines, program, time_left, alerts)
 
 
@@ -193,13 +203,21 @@ if __name__ == "__main__":
         return "<" + flags + "".join(f"{s:<16}"[:16] for s in (*lines, "", "", "")[:4]) + ">"
 
     idle = parse_display(screen("PROFILE:-", "1: 93.1\xdf \x04 93.0\xdf", "\x01            5%", " 0.0b   1s 178ml"))
-    assert idle and idle.lines[1] == "1: 93.1° ► 93.0°" and idle.lines[2].startswith("▮")
+    assert idle and idle.lines[1] == "1: 93.1° ► 93.0°" and idle.lines[2].startswith("▍ ")
     assert idle.program is None and idle.time_left is None and idle.alerts == () and not idle.backlight
     warm = parse_display(screen("WARM-UP", "04m:41s   BACKFL", "\x03\x03       28%", "0.0b  3s  41ml"))
     assert warm and warm.program == "WARM-UP" and warm.time_left == 281 and warm.alerts == ("BACKFL",)
     assert parse_display(screen("DESCALE", "1h:05m   REFILL")).time_left == 3900
     heating = parse_display(screen("WARM-UP", "1:109.4\xdf \x04110.0\xdf", "\x03" * 12 + "100%"))
     assert heating.program == "WARM-UP" and heating.time_left is None
+    assert heating.lines[2] == "█" * 12 + "100%"
+    assert parse_display(screen("x", "\x02\x05\x06\x07\x10")).lines[1] == "▋✓±🔔▮"
     assert parse_display(screen("WARM-UP", "04m:41s", flags="001")).program is None  # not the main screen
+    # Menus: the alert sits at the right end of the title line, never on the other lines.
+    assert parse_display(screen("RUN       REFILL", "\x04WARM-UP", flags="001")).alerts == ("REFILL",)
+    assert parse_display(screen("INFO      NO SNS", flags="001")).alerts == ("NO SNS",)
+    assert parse_display(screen("SETUP      SCALE", flags="001")).alerts == ("SCALE",)
+    assert parse_display(screen("SETUP", "BACKFL", flags="001")).alerts == ()  # setup menu title
+    assert parse_display(screen("   SETUP", flags="000")).alerts == ()
     assert parse_display(screen("x")[:-2] + ">") is None
     print("ok")

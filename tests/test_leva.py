@@ -394,6 +394,10 @@ async def test_display_peek(hass, ito, monkeypatch) -> None:
     assert hass.states.get("sensor.mock_title_program_end").state == "unknown"
     await wait_for(lambda: hass.states.get("binary_sensor.mock_title_water_tank_empty").state == "off")
     assert hass.states.get("sensor.mock_title_alert").state == "none"
+
+    ito.screen = screen("RUN       REFILL", "\x04WARM-UP", " FLUSH", " BACKFLUSH", flags="101")  # a menu
+    await wait_for(lambda: hass.states.get("binary_sensor.mock_title_water_tank_empty").state == "on")
+    assert hass.states.get(program).state == "none"
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
