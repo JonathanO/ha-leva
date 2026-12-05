@@ -52,6 +52,7 @@ def screen(*lines: str, flags: str = "002") -> str:
 IDLE = screen("PROFILE:-", "1: 93.1\xdf \x04 93.0\xdf", "\x01            5%", " 0.0b   1s 178ml")
 HEATING = screen("WARM-UP", "1:109.4\xdf \x04110.0\xdf", "\x03" * 12 + "100%", " 0.0b   1s   0ml", flags="102")
 WARM_UP = screen("WARM-UP", "04m:41s   REFILL", "\x03\x03       28%", "0.0b  3s  41ml")
+BACKFLUSH = screen("Run      BACKFL", "Purge", "PUMP \x03\x03\x01", "Autotune...", flags="101")
 
 
 def frame(flag: str = "-") -> bytes:
@@ -395,9 +396,13 @@ async def test_display_peek(hass, ito, monkeypatch) -> None:
     await wait_for(lambda: hass.states.get("binary_sensor.mock_title_water_tank_empty").state == "off")
     assert hass.states.get("sensor.mock_title_alert").state == "none"
 
-    ito.screen = screen("RUN       REFILL", "\x04WARM-UP", " FLUSH", " BACKFLUSH", flags="101")  # a menu
+    ito.screen = screen("Run       REFILL", "Purge", "\x04Backflush", "Autotune...", flags="101")  # a menu
     await wait_for(lambda: hass.states.get("binary_sensor.mock_title_water_tank_empty").state == "on")
     assert hass.states.get(program).state == "none"
+    ito.screen = BACKFLUSH  # runs in the run menu, in place of its item
+    await wait_for(lambda: hass.states.get(program).state == "backflush")
+    assert hass.states.get("sensor.mock_title_program_end").state == "unknown"
+    assert hass.states.get("sensor.mock_title_alert").state == "backfl"
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
@@ -476,6 +481,10 @@ async def test_last_shot(hass, ito, monkeypatch) -> None:
     await wait_for(lambda: hass.states.get("sensor.mock_title_program").state == "warm-up")
     pulse = await brew(hass, ito, 0.8)
     assert pulse["shot"] is False and pulse["program"] == "warm-up"
+    ito.screen = BACKFLUSH
+    await wait_for(lambda: hass.states.get("sensor.mock_title_program").state == "backflush")
+    rinse = await brew(hass, ito, 0.8)
+    assert rinse["shot"] is False and rinse["program"] == "backflush"
     assert dt_util.parse_datetime(hass.states.get("sensor.mock_title_last_shot").state) == ended
 
     # Machine off: the last shot stays.

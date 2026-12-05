@@ -35,8 +35,9 @@ names and units from that file. Without the matching file setup stops and asks f
   disabled.
 - Binary sensor **Brewing**: pump / brew program running (also flushes, water through the wand).
 - From the machine's display (see Notes):
-  - **Program**: the program counting down on the display (`warm-up`, `flush`, `backflush`,
-    …), `none` otherwise. **Program end**: when it will finish (timestamp).
+  - **Program**: the program counting down on the display (`warm-up`, `flush`, …) or running
+    in the run menu (`backflush`, which shows its phase in place of its menu item), `none`
+    otherwise. **Program end**: when a counting-down program will finish (timestamp).
   - **Alert**: runtime alert on the display (`refill`, `backfl`, `filter`, `dscale`,
     `protect`, …), `none` otherwise; attribute `active` lists all current ones.
   - Binary sensor **Water tank empty**: the `REFILL` alert. Needs a tank sensor
