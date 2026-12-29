@@ -121,6 +121,42 @@ _COUNTDOWN_RE = re.compile(r"^\s*(\d{1,2})([hm]):(\d\d)([ms])")
 # countdown only in timed phases (warm-up first heats to its boost temperature, untimed).
 # Any other title shown with a countdown counts as a program too.
 PROGRAMS = ("WARM-UP", "FLUSH", "PURGE", "DESCALE", "BACKFLUSH", "AUTOTUNE")
+# Some programs (backflush) run inside the run menu (layout 1, title "Run"): their item's row
+# shows the phase instead, in capitals ("PUMP ███", "WAIT ███", "SOAK ...", "EMPTY"), while the other
+# items stay in title case. The program is the item that row replaced, told by its neighbours.
+RUN_ITEMS = ("WARM-UP", "FLUSH", "DESCALE", "PURGE", "BACKFLUSH", "AUTOTUNE", "CALIBRATION",
+             "TEST VALVE", "TEST FLOW", "TEST PRESSURE", "BACK")
+_PHASE_RE = re.compile(r"^\s*(?!BACK\b)[A-Z]{3,}(?:\s|$)")
+
+
+def _letters(s: str) -> str:
+    return "".join(c for c in s.lower() if "a" <= c <= "z")
+
+
+_RUN_KEYS = [_letters(item) for item in RUN_ITEMS]
+
+
+def _run_item(row: str) -> int | None:
+    """Index in RUN_ITEMS of a menu row ("Autotune...", "Test flow    ✓"), None for others."""
+    key = _letters(row)
+    return _RUN_KEYS.index(key) if key in _RUN_KEYS else None
+
+
+def _run_menu_program(lines: tuple[str, ...]) -> str | None:
+    """Program running in the run menu, from the row that shows its phase."""
+    if lines[0].split()[:1] != ["Run"]:
+        return None
+    rows = lines[1:]
+    for i, row in enumerate(rows):
+        if not _PHASE_RE.match(row):
+            continue
+        above = _run_item(rows[i - 1]) if i > 0 else None
+        below = _run_item(rows[i + 1]) if i + 1 < len(rows) else None
+        if above is not None and above + 1 < len(RUN_ITEMS):
+            return RUN_ITEMS[above + 1]
+        if below:  # 0: nothing above the first item
+            return RUN_ITEMS[below - 1]
+    return None
 
 
 @dataclass(frozen=True)
@@ -128,7 +164,7 @@ class Display:
     backlight: bool
     layout: str
     lines: tuple[str, ...]  # four lines, glyphs mapped to text
-    program: str | None  # title while a program counts down
+    program: str | None  # title while a program counts down, or the one running in the run menu
     time_left: int | None  # seconds
     alerts: tuple[str, ...]
 
@@ -151,6 +187,8 @@ def parse_display(line: str) -> Display | None:
         program = title or None
     elif line[3] == "2" and title in PROGRAMS:
         program = title
+    elif line[3] == "1":
+        program = _run_menu_program(lines)
     if line[3] == "2":
         alerts = tuple(dict.fromkeys(_ALERT_RE.findall(raw[1])))
     else:
@@ -219,5 +257,16 @@ if __name__ == "__main__":
     assert parse_display(screen("SETUP      SCALE", flags="001")).alerts == ("SCALE",)
     assert parse_display(screen("SETUP", "BACKFL", flags="001")).alerts == ()  # setup menu title
     assert parse_display(screen("   SETUP", flags="000")).alerts == ()
+    # Backflush runs in the run menu: its row shows the phase (screens seen on a leva! 3.3).
+    for phase in ("PUMP \x03\x01", "PUMP", "WAIT \x03\x03\x03\x01", "EMPTY", "SOAK  00m:08s"):
+        bf = parse_display(screen("Run      BACKFL", "Purge", phase, "Autotune...", flags="101"))
+        assert bf.program == "BACKFLUSH" and bf.time_left is None and bf.alerts == ("BACKFL",), phase
+    assert parse_display(screen("Run", "EMPTY", "Autotune...", "Calibration...", flags="101")).program == "BACKFLUSH"
+    assert parse_display(screen("Run", "Descale", "Purge", "PUMP", flags="101")).program == "BACKFLUSH"
+    assert parse_display(screen("Run", "PUMP", "Flush", "Descale", flags="101")).program == "WARM-UP"
+    assert parse_display(screen("Run", "Purge", "\x04Backflush", "Autotune...", flags="101")).program is None
+    assert parse_display(screen("Run", "Test pressure -", "BACK", flags="101")).program is None
+    assert parse_display(screen("Run", "Purge", "ERR:OPEN", "Autotune...", flags="101")).program is None
+    assert parse_display(screen("Setup", "Purge", "PUMP", "Autotune...", flags="101")).program is None
     assert parse_display(screen("x")[:-2] + ">") is None
     print("ok")
